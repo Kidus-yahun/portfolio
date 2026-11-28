@@ -104,17 +104,27 @@ out vec4 outColor;
 
 void main() {
   vec3 c = texture(uAtlas, vCell + gl_PointCoord * uWin).rgb;
-  float peak = max(max(c.r, c.g), max(c.b, 0.06));
-  vec3 hue = c / peak;
-  vec3 tile = mix(hue, min(c * 1.8, 1.0), 0.35);
-  tile = mix(tile, vec3(1.0), 0.20);
-  float twinkle = 0.88 + 0.22 * sin(uTime * 2.2 + vPhase * 47.0);
+  
+  // Dazzling diamond white & silver platinum palette
+  vec3 pureWhite = vec3(1.0, 1.0, 1.0);
+  vec3 silver    = vec3(0.88, 0.93, 0.98);
+  vec3 iceWhite  = vec3(0.94, 0.97, 1.0);
 
-  // High contrast luminance for person vs background
-  // Background has bright ~ 0.55 - 0.75 -> shimmering blue/silver tiles
-  // Hair & sunglasses have bright ~ 0.02 - 0.10 -> deep dark tiles
-  // Skin highlights have bright ~ 0.6 - 0.9 -> sparkling face tiles
-  tile *= (0.04 + 1.15 * vBright) * twinkle;
+  // Blend atlas base with pure white for luminous crystalline quality
+  vec3 tile = mix(c, pureWhite, 0.40);
+
+  // Radiant white boost for skin highlights, nose bridge, cheeks, chin, and necklace
+  // Matching user's exact "make it like img 2 by whites" specification
+  float whiteBoost = smoothstep(0.55, 0.92, vBright);
+  tile = mix(tile, pureWhite, whiteBoost * 0.92);
+
+  float twinkle = 0.88 + 0.22 * sin(uTime * 2.4 + vPhase * 47.0);
+
+  // High contrast luminance response:
+  // vBright < 0.15 -> obsidian black tiles (hair, sunglasses, shadows, shirt)
+  // vBright 0.40 - 0.70 -> shimmering diamond-silver & ice matrix background
+  // vBright > 0.75 -> sparkling pure white facial features and necklace
+  tile *= (0.02 + 1.16 * vBright) * twinkle;
 
   // Crisp square tile with micro gap grout border
   vec2 coord = abs(gl_PointCoord - 0.5) * 2.0;
@@ -122,9 +132,8 @@ void main() {
   float border = smoothstep(0.96, 0.82, edge);
   tile *= border;
 
-  // Stardust / holographic diamond sparkle
-  vec3 speck = vec3(0.85, 0.94, 1.0);
-  vec3 rgb = mix(speck, tile, vLand);
+  // Holographic diamond sparkle during landing/specks
+  vec3 rgb = mix(iceWhite, tile, vLand);
   outColor = vec4(rgb * vAlpha, vAlpha);
 }
 `;
@@ -155,19 +164,20 @@ function createDefaultAtlasCanvas() {
   const halfW = ATLAS_WIDTH / 2;
   const halfH = ATLAS_HEIGHT / 2;
 
+  // Diamond white, silver platinum, and crystal ice gradients
   const gradients = [
-    ['#38bdf8', '#031738', '#bae6fd'],
-    ['#0091ff', '#0f172a', '#e0f2fe'],
-    ['#818cf8', '#020617', '#c7d2fe'],
-    ['#60a5fa', '#082f49', '#ffffff']
+    ['#ffffff', '#0f172a', '#e2e8f0'],
+    ['#ffffff', '#1e293b', '#bae6fd'],
+    ['#ffffff', '#020617', '#cbd5e1'],
+    ['#ffffff', '#0369a1', '#f8fafc']
   ];
 
   gradients.forEach((colors, idx) => {
     const x = (idx % 2) * halfW;
     const y = Math.floor(idx / 2) * halfH;
-    const grad = ctx.createRadialGradient(x + halfW / 2, y + halfH / 2, 10, x + halfW / 2, y + halfH / 2, halfW);
+    const grad = ctx.createRadialGradient(x + halfW / 2, y + halfH / 2, 8, x + halfW / 2, y + halfH / 2, halfW);
     grad.addColorStop(0, colors[0]);
-    grad.addColorStop(0.6, colors[1]);
+    grad.addColorStop(0.55, colors[1]);
     grad.addColorStop(1, colors[2]);
     ctx.fillStyle = grad;
     ctx.fillRect(x, y, halfW, halfH);
@@ -193,8 +203,8 @@ function buildAtlasCanvas(images) {
         sx * nw, sy * nh, sw * nw, sh * nh,
         (idx % 2) * halfW, Math.floor(idx / 2) * halfH, halfW, halfH
       );
-      // Soft cyber blue & ice glaze to maintain unified matrix palette
-      ctx.fillStyle = 'rgba(0, 145, 255, 0.22)';
+      // Soft diamond white / crystal reflection overlay
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
       ctx.fillRect((idx % 2) * halfW, Math.floor(idx / 2) * halfH, halfW, halfH);
     } catch (e) {}
   });
@@ -254,14 +264,30 @@ function samplePortrait(img, width) {
 
       const lum = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255;
 
-      // High contrast separation matching user reference mosaic:
-      // Dark areas (hair, sunglasses, deep shadows, shirt) stay deeply dark
-      // Light areas (background matrix, skin highlights, chain) are bright and glistening
+      // Identify facial features to reproduce Image 2 ("by whites"):
+      // 1. Dark features (hair, sunglasses, jaw shadow, shirt): pitch black obsidian
+      // 2. Skin highlights (forehead, cheekbones, nose, lips, chin): radiant diamond white
+      // 3. Chain/necklace: brilliant sparkling white
+      // 4. Background matrix: shimmering diamond silver & ice blue grid
+      const isDark = (lum < 0.18 || (red < 50 && green < 50 && blue < 50));
+      const isChain = (r > rows * 0.72 && lum > 0.38);
+      const isSkin = (!isDark && !isChain && red > 95 && (red - blue) > 15 && red >= green * 0.88);
+
       let bright;
-      if (lum < 0.20) {
-        bright = (lum / 0.20) * 0.06;
+      if (isDark) {
+        // Deep obsidian black for hair, sunglasses, shirt
+        bright = Math.max(0.01, (lum / 0.18) * 0.04);
+      } else if (isSkin) {
+        // Face likeness in pure white & silver mosaic tiles (Image 2)
+        const skinNorm = Math.min(1, Math.max(0, (lum - 0.22) / 0.48));
+        bright = 0.78 + Math.pow(skinNorm, 0.75) * 0.22;
+      } else if (isChain) {
+        // Gleaming diamond necklace
+        bright = 0.92 + Math.random() * 0.08;
       } else {
-        bright = 0.40 + Math.pow((lum - 0.20) / 0.80, 0.75) * 0.60;
+        // Cool diamond-silver & ice matrix background framing the head
+        const bgNorm = Math.min(1, Math.max(0, (lum - 0.20) / 0.50));
+        bright = 0.44 + bgNorm * 0.22 + (Math.sin(c * 0.35 + r * 0.45) * 0.05);
       }
 
       addParticle((c + 0.5) / cols, (r + 0.5) / rows, bright, false);
